@@ -453,7 +453,8 @@ html:not([data-theme="dark"]) .toolbar button{border-radius:999px}
 <script>
 'use strict';
 // The team server: a Cloudflare Worker (see worker/worker.js) that stores everyone's data and looks up addresses.
-const SERVER_URL = 'https://facility-lookup.measure-717.workers.dev';
+// Served from fv.measurebytes.com, it calls home on that same address; anywhere else (github.io, workers.dev) uses workers.dev.
+const SERVER_URL = location.hostname === 'fv.measurebytes.com' ? location.origin : 'https://facility-lookup.measure-717.workers.dev';
 
 // ---------- storage ----------
 // The server holds the real copy. This browser keeps a cache so the app opens instantly
