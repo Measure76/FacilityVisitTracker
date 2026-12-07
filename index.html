@@ -972,7 +972,8 @@ function dayProblem(d){
 // suggested absurdly early). Each day looks back only: bookings on or before it count as visits,
 // bookings after it are ignored (a far-off booking doesn't hide that a facility is due now).
 // Fly facilities are the exception: one booked within FLY_LOOKAHEAD_DAYS after a day isn't
-// suggested on it, alone or on a trip, since flights are booked well ahead. Fly facilities are bundled onto
+// suggested on it, alone or on a trip, since flights are booked well ahead. Trips get first claim
+// on their start day: a due drive facility moves to a later open day that week to make room. Fly facilities are bundled onto
 // consecutive open days as one trip. When nothing is within a week of due, an open day goes to
 // the Drive facility (or all-Drive trip, on its start day) that has gone longest without a
 // confirmed visit on or before that day. Only Fill puts suggestions on the calendar, as tentative
@@ -1127,6 +1128,24 @@ function suggestSchedule(from, to){   // to is exclusive; returns {date: {f, due
       if(ds.every(x => openVisitDay(x) && !out[x])) cands.push({t, ds, due, name: t.name});
     });
     let pick = cands.sort((a,b) => a.due.localeCompare(b.due) || a.name.localeCompare(b.name))[0];
+    if(pick && pick.p && !pick.p.remote){
+      // Trips get first claim on their start day. A due drive facility only needs some open day
+      // that week, so a trip that fits here takes the day when it's due itself or, being all-drive,
+      // has gone at least as long without a visit as any drive facility that isn't due; the due
+      // facility moves to the next open day after the trip, if that week still has one.
+      const dueIds = new Set(cands.filter(c => c.p).map(c => c.p.f.id));
+      const bestSingle = singles.filter(p => !p.remote && !dueIds.has(p.f.id)).map(p => lastBefore(p.f.id, d)).sort()[0];
+      const claim = trips.filter(t => parse(d).getDay()===t.startDay && !t.days.some(x => x.fid && flySoon(x.fid, d)))
+        .map(t => ({t, ds: tripDates(t, d), due: tripDue(t, d), last: t.days.filter(x => x.fid).map(x => lastBefore(x.fid, d)).sort()[0], name: t.name}))
+        .filter(c => c.ds.every(x => openVisitDay(x) && !out[x]))
+        .filter(c => eligible(c.due) <= d || (!c.t.days.some(x => x.fid && fac(x.fid).type==='remote') && (bestSingle===undefined || c.last <= bestSingle)))
+        .sort((a,b) => a.due.localeCompare(b.due) || a.name.localeCompare(b.name))[0];
+      if(claim){
+        const wk = sundayOf(d);
+        for(let x = addDays(claim.ds[claim.ds.length-1], 1); x < to && sundayOf(x)===wk; x = addDays(x, 1))
+          if(openVisitDay(x) && !out[x]){ pick = claim; break; }
+      }
+    }
     if(!pick){
       // Nothing is close to due: fill the open day with the drive facility (or all-drive trip,
       // on its start day) that has gone longest without a confirmed visit as of this day
