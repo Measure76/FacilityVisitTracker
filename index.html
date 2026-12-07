@@ -971,7 +971,9 @@ function dayProblem(d){
 // whose next visit is due soonest, provided it's within a week of being due (so nothing is
 // suggested absurdly early). Bookings count as visits, so a booked facility's next
 // suggestion comes one full interval after the booking. Fly facilities are bundled onto
-// consecutive open days as one trip. Only Fill puts suggestions on the calendar, as tentative
+// consecutive open days as one trip. When nothing is within a week of due, an open day goes to
+// the Drive facility (or all-Drive trip, on its start day) that has gone longest without a
+// confirmed visit on or before that day. Only Fill puts suggestions on the calendar, as tentative
 // (gray) entries; anything placed by hand is solid and stays where it was put.
 const SUGGEST_LEAD_DAYS = 7;       // how early before its due date a facility may be suggested
 const TRIP_BUNDLE_DAYS = 21;       // fly facilities due within this of the trip ride along
@@ -1106,7 +1108,11 @@ function suggestSchedule(from, to){   // to is exclusive; returns {date: {f, due
   const singles = db.facilities.filter(f => !f.ancillary && !inTrip.has(f.id)).map(f => ({f, remote: f.type==='remote'}));
   const tripDue = t => t.days.filter(x => x.fid).map(x => dueOf[x.fid].due).sort()[0];
   const out = {};
-  const placeOne = (f, d) => { out[d] = {f, due: dueOf[f.id].due}; dueOf[f.id].due = addDays(d, dueOf[f.id].weeks*7); };
+  // confirmed visit dates per facility (solid rotation visits, plus what this run places), for ranking the filler
+  const seen = {};
+  db.visits.forEach(v => { if(v.facilityId && solid(v) && rot.has(v)) (seen[v.facilityId] = seen[v.facilityId]||[]).push(v.date); });
+  const lastBefore = (fid, d) => (seen[fid]||[]).filter(x => x<=d).sort().pop() || '';
+  const placeOne = (f, d) => { out[d] = {f, due: dueOf[f.id].due}; dueOf[f.id].due = addDays(d, dueOf[f.id].weeks*7); (seen[f.id] = seen[f.id]||[]).push(d); };
   const nextOpen = d => { for(d = addDays(d,1); d < to; d = addDays(d,1)) if(openVisitDay(d) && !out[d]) return d; return null; };
   const eligible = due => addDays(due, -SUGGEST_LEAD_DAYS);
   for(let d = from; d < to; d = addDays(d,1)){
@@ -1120,11 +1126,19 @@ function suggestSchedule(from, to){   // to is exclusive; returns {date: {f, due
     });
     let pick = cands.sort((a,b) => a.due.localeCompare(b.due) || a.name.localeCompare(b.name))[0];
     if(!pick){
-      // Nothing is close to due: fill the open day with the drive facility furthest along its
-      // rotation (trip members and fly facilities only go on their trips)
-      const filler = singles.filter(p => !p.remote).sort((a,b) => dueOf[a.f.id].due.localeCompare(dueOf[b.f.id].due) || a.f.name.localeCompare(b.f.name))[0];
-      if(!filler) continue;
-      pick = {p: filler, due: dueOf[filler.f.id].due, name: filler.f.name};
+      // Nothing is close to due: fill the open day with the drive facility (or all-drive trip,
+      // on its start day) that has gone longest without a visit as of this day. Confirmed visits
+      // count, including ones booked later; a future one doesn't make a facility look recent.
+      // A facility already booked within one interval after this day isn't a filler: its visit is coming.
+      const bookedSoon = fid => (seen[fid]||[]).some(x => x > d && x < addDays(d, dueOf[fid].weeks*7));
+      const fill = singles.filter(p => !p.remote && !bookedSoon(p.f.id)).map(p => ({p, last: lastBefore(p.f.id, d), name: p.f.name}));
+      trips.forEach(t => {
+        if(parse(d).getDay()!==t.startDay || t.days.some(x => x.fid && (fac(x.fid).type==='remote' || bookedSoon(x.fid)))) return;
+        const ds = tripDates(t, d);
+        if(ds.every(x => openVisitDay(x) && !out[x])) fill.push({t, ds, last: t.days.filter(x => x.fid).map(x => lastBefore(x.fid, d)).sort()[0], name: t.name});
+      });
+      pick = fill.sort((a,b) => a.last.localeCompare(b.last) || a.name.localeCompare(b.name))[0];
+      if(!pick) continue;
     }
     if(pick.t){
       pick.ds.forEach((x, i) => {
@@ -1132,7 +1146,7 @@ function suggestSchedule(from, to){   // to is exclusive; returns {date: {f, due
         out[x] = day.travel ? {travel:true, trip:pick.t, start:d} : {f:fac(day.fid), due:dueOf[day.fid].due, trip:pick.t, start:d};
       });
       // each member is next due one interval after its last day on this trip
-      pick.ds.forEach((x, i) => { const day = pick.t.days[i]; if(day.fid) dueOf[day.fid].due = addDays(x, dueOf[day.fid].weeks*7); });
+      pick.ds.forEach((x, i) => { const day = pick.t.days[i]; if(day.fid){ dueOf[day.fid].due = addDays(x, dueOf[day.fid].weeks*7); (seen[day.fid] = seen[day.fid]||[]).push(x); } });
       continue;
     }
     placeOne(pick.p.f, d);
