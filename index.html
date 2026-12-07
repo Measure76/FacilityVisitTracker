@@ -1962,27 +1962,18 @@ function emailText(){
   return lines.join('\n');
 }
 // The same schedule as an Outlook-friendly table: a heading, then the weeks two to a row
-// (this week beside next week, then weeks 3 and 4). Paired weeks share a table row per
-// weekday, so Tuesday sits beside Tuesday.
+// (this week beside next week, then weeks 3 and 4). Each week is its own list, top to bottom,
+// so a multi-day entry or a short week leaves no blank lines beside the other week.
 function emailHtml(){
   const weeks = emailWeeks();
   const font = 'font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt;';
   const cell = 'style="'+font+'vertical-align:top;padding:0 32px 0 0"';
   const head = t => `<b>${esc(t)}</b>`;
-  // Lines by weekday. A run that started last week counts as Sunday; an empty week says so on Monday.
-  const byDay = wk => {
-    const out = [[],[],[],[],[],[],[]];
-    wk.rows.forEach(x => out[Math.max(0, daysBetween(wk.ws, x[0]))].push(esc(x[1])));
-    if(!wk.rows.length) out[1].push('No visits scheduled');
-    return out;
-  };
-  const pair = (a, b) => {
-    const da = byDay(a), dB = b ? byDay(b) : [[],[],[],[],[],[],[]];
-    let h = `<tr><td ${cell}>${head(a.title)}</td><td ${cell}>${b ? head(b.title) : ''}</td></tr>`;
-    for(let i=0; i<7; i++) if(da[i].length || dB[i].length)
-      h += `<tr><td ${cell}>${da[i].join('<br>')}</td><td ${cell}>${dB[i].join('<br>')}</td></tr>`;
-    return h + `<tr><td ${cell}>&nbsp;</td><td ${cell}></td></tr>`;
-  };
+  const list = wk => wk.rows.length ? wk.rows.map(x => esc(x[1])).join('<br>') : 'No visits scheduled';
+  const pair = (a, b) =>
+    `<tr><td ${cell}>${head(a.title)}</td><td ${cell}>${b ? head(b.title) : ''}</td></tr>` +
+    `<tr><td ${cell}>${list(a)}</td><td ${cell}>${b ? list(b) : ''}</td></tr>` +
+    `<tr><td ${cell}>&nbsp;</td><td ${cell}></td></tr>`;
   let h = `<div style="${font}">${esc(emailTitle(weeks.length))}<br><br></div>`;
   h += '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse">';
   for(let w=0; w<weeks.length; w+=2) h += pair(weeks[w], weeks[w+1]);
