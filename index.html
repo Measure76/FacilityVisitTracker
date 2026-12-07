@@ -478,6 +478,19 @@ let ready = false;   // true once a user's data is loaded
 const sync = {version:0, dirty:false, inflight:false, state:'saved', error:'', retry:null, timer:null};
 let ui = readJson(UIKEY) || {};
 delete ui.tab;   // the app always opens on Schedule (or the Tutorial with no facilities yet); the tab is kept only while it's open
+// Each tab change is a browser history step (same URL), so Back and Forward move between tabs
+// instead of leaving the app. The first entry has no tab: the default one.
+try { history.replaceState({tab: null}, ''); } catch(e){}
+function goTab(tab){
+  if(tab === document.body.dataset.view) return;
+  try { history.pushState({tab}, ''); } catch(e){}
+  ui.tab = tab; saveUi(); render();
+}
+addEventListener('popstate', e => {
+  if(!e.state || !('tab' in e.state)) return;
+  if(e.state.tab) ui.tab = e.state.tab; else delete ui.tab;
+  saveUi(); render();
+});
 function saveUi(){ writeJson(UIKEY, ui); }
 
 const cacheKey = () => CACHE_PREFIX + (session.eeid||'');
@@ -2476,10 +2489,10 @@ document.addEventListener('click', async e => {
   if(cell && (touchUi() || !e.target.closest('[data-act]'))){ openDay(cell.dataset.date); return; }
   const b = e.target.closest('[data-act],[data-tab]');
   if(!b) return;
-  if(b.dataset.tab && !b.dataset.act){ ui.tab = b.dataset.tab; saveUi(); render(); return; }
+  if(b.dataset.tab && !b.dataset.act){ goTab(b.dataset.tab); return; }
   const id = b.dataset.id, v = id ? db.visits.find(x => x.id===id) : null;
   switch(b.dataset.act){
-    case 'tab': ui.tab = b.dataset.tab; saveUi(); render(); break;
+    case 'tab': goTab(b.dataset.tab); break;
     case 'close': b.closest('dialog').close(); break;
     case 'new-visit': openVisit(null, {date: b.dataset.status==='completed' ? today() : addDays(today(), 1), facilityId: b.dataset.other ? '' : b.dataset.fid || (db.facilities.length ? db.facilities.slice().sort(byName)[0].id : ''), status: b.dataset.status || 'planned'}); break;
     case 'edit-visit': openVisit(v); break;
