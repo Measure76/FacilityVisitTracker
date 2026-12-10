@@ -165,6 +165,8 @@ body.placing .day{cursor:copy}
 .ev.team .lbl{position:relative;z-index:1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .ev.team{overflow:visible;border-left:none;background:var(--accent);color:var(--accent-text);border-radius:0;margin-left:-4px;margin-right:-5px;width:calc(100% + 9px);padding-left:9px}
 .ev.team.pto{background:var(--pto)} .ev.team.bank{background:var(--bank)} .ev.team.travel{background:var(--travel)}
+.ev.team.reminder{background:var(--panel);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent)}   /* a quiet outlined note */
+.pchip.reminder{border-left-color:var(--muted);background:none}
 .pchip.pto{border-left-color:var(--pto)} .pchip.bank{border-left-color:var(--bank)} .pchip.travel{border-left-color:var(--travel)}
 .quick{margin:16px 0 0}
 .ev.team.first{border-radius:4px 0 0 4px;margin-left:0;width:calc(100% + 5px);padding-left:5px}
@@ -207,6 +209,7 @@ body.dragging-visit .drop-hint{display:block}
 .drow:first-child{border-top:none}
 .drow .what{flex:1;min-width:0;text-align:left;border:none;border-left:4px solid var(--accent);border-radius:4px;background:var(--blue-bg);padding:6px 8px}
 .drow .what.done{border-left-color:var(--green);background:var(--green-bg)}
+.drow .what.reminder{border-left-color:var(--muted);background:none}
 .drow .what.pto{border-left-color:var(--pto)} .drow .what.bank{border-left-color:var(--bank)} .drow .what.travel{border-left-color:var(--travel)}
 .drow .what.sug{background:none;border:1px dashed var(--border);color:var(--muted);font-style:italic}
 .drow .what .sub{display:block;color:var(--muted);font-size:12px;font-style:normal}
@@ -917,7 +920,8 @@ const isOffice = d => S().officeDay>=0 && parse(d).getDay()===S().officeDay;
 // The office day as it actually happens: not on a holiday, and not when a team event,
 // PTO or Bank Day covers it or a facility visit is booked
 const officeHappens = d => isOffice(d) && !holidayOn(d) && !blockOn(d) && !db.visits.some(v => v.facilityId && v.date===d);
-const blockOn = d => db.visits.find(v => !v.facilityId && v.date<=d && endOf(v)>=d);
+// (a Reminder is only a note, so it never blocks a day)
+const blockOn = d => db.visits.find(v => !v.facilityId && kindOf(v)!=='reminder' && v.date<=d && endOf(v)>=d);
 function whenText(v){
   const e = endOf(v);
   return e===v.date ? fmtDay(v.date) : fmt(v.date,{weekday:'short',month:'short',day:'numeric'})+' – '+fmtDay(e);
@@ -1087,7 +1091,7 @@ function stopOf(v, withGray){
 const solid = v => !v.tentative;
 // Tentative entries that are gone: past ones, and ones under PTO, a Bank Day or a team event
 const staleTentative = v => v.tentative && (v.date < today() ||
-  db.visits.some(b => !b.facilityId && !b.tentative && kindOf(b)!=='travel' && b.date<=v.date && endOf(b)>=v.date));
+  db.visits.some(b => !b.facilityId && !b.tentative && kindOf(b)!=='travel' && kindOf(b)!=='reminder' && b.date<=v.date && endOf(b)>=v.date));
 function dropStaleTentative(){
   if(db.visits.some(staleTentative)) db.visits = db.visits.filter(v => !staleTentative(v));
 }
@@ -1208,9 +1212,9 @@ function weekCapacity(ws){
   }
   return {avail, used};
 }
-// Non-facility entries: team meetings/projects, PTO and Bank Days (older entries have no kind = team)
+// Non-facility entries: team meetings/projects, PTO, Bank Days, Travel Days and Reminders (older entries have no kind = team)
 const ANC_TIP = 'This facility does not need regular visits';
-const KINDS = {team:'Team meeting / project', pto:'PTO', bank:'Bank Day', travel:'Travel Day'};
+const KINDS = {team:'Team meeting / project', pto:'PTO', bank:'Bank Day', travel:'Travel Day', reminder:'Reminder'};
 const kindOf = v => v.facilityId ? '' : (v.kind || 'team');
 // What managers and facilities see: a Bank Day is just PTO to them
 // A team project that runs across a month change is an acquisition (see bankMonthProblem). Anything
@@ -1390,7 +1394,7 @@ function renderSchedule(){
     return `<button class="pchip ${st.level}${booked?' booked':''}${armed?' armed':''}" draggable="true" data-drag="fac" data-fid="${st.f.id}" data-act="arm"
       title="${esc(statusText(st))}${st.next?' · next planned '+fmt(st.next):''}">${esc(st.f.name)}${st.f.type==='remote'?' ✈':''}<span class="sub">${sub}</span></button>`;
   }).join('');
-  const quick = ['team','pto','bank','travel'].map(k =>
+  const quick = ['team','pto','bank','travel','reminder'].map(k =>
     `<button class="pchip ${k==='team'?'team':'team '+k}${placing && placing.kind===k?' armed':''}" draggable="true" data-drag="${k}" data-act="arm">+ ${KINDS[k]}</button>`).join('');
   h += `<div class="palette quick">${quick}</div>
     <div class="sched"><aside class="side"><div class="drop-hint">Drop here to clear the day</div>
@@ -1482,7 +1486,7 @@ function renderCalendar(r){
 }
 
 // ---------- drag & drop / tap-to-place ----------
-let placing = null;   // {kind:'fac', fid} | {kind:'team'|'pto'|'bank'} while waiting for a day tap
+let placing = null;   // {kind:'fac', fid} | {kind:'team'|'pto'|'bank'|'travel'|'reminder'} while waiting for a day tap
 // A dropped trip starts on its usual weekday in the week it was dropped into. If that would
 // land in the past when the drop itself was today or later, use next week's instead.
 function snapToTripStart(t, d){
@@ -1536,6 +1540,11 @@ async function dropOn(date, item){
   if(item.kind==='tripmove'){ const t = tripById(item.tid); if(t) moveTrip(t, item.start, item.from, date); return; }
   if(item.kind==='team'){
     openVisit(null, {facilityId:'', kind:'team', date, endDate:date, status:'planned'});
+    return;
+  }
+  // A Reminder asks for its name right away (the form's Cancel adds nothing); a one-day note, no checks
+  if(item.kind==='reminder'){
+    openVisit(null, {facilityId:'', kind:'reminder', date, endDate:'', status:'planned'});
     return;
   }
   if(item.kind==='bank'){ const why = bankMonthProblem({date}); if(why){ notify(why, 'Bank Day'); return; } }
@@ -1664,7 +1673,7 @@ document.addEventListener('keydown', e => {
 // so they get the same checks as a drag.
 const dayDlg = document.getElementById('dayDlg'), daySearch = document.getElementById('daySearch');
 let sheetDate = null;
-const KIND_WORDS = {team:'team meeting project', pto:'pto vacation time off', bank:'bank day', travel:'travel day flight fly'};
+const KIND_WORDS = {team:'team meeting project', pto:'pto vacation time off', bank:'bank day', travel:'travel day flight fly', reminder:'reminder note'};
 function openDay(d){
   sheetDate = d;
   document.getElementById('dayTitle').textContent = fmtDay(d);
@@ -1716,8 +1725,8 @@ function drawResults(){
 async function pickForDay(pick){
   const [k, id] = pick.split(':'), d = sheetDate;
   const item = k==='fac' ? {kind:'fac', fid:id} : k==='trip' ? {kind:'trip', tid:id} : {kind:k};
-  // A team entry opens its form and a trip spans several days, so the sheet steps aside for those
-  if(k==='team' || k==='trip'){ dayDlg.close(); dropOn(d, item); return; }
+  // A team entry or reminder opens its form and a trip spans several days, so the sheet steps aside for those
+  if(k==='team' || k==='reminder' || k==='trip'){ dayDlg.close(); dropOn(d, item); return; }
   await dropOn(d, item);
   if(dayDlg.open) drawDay(false);
 }
@@ -1854,7 +1863,7 @@ function renderTutorial(){
       <ul>
         <li>Tap <b>This month</b> and drag facilities onto the days you plan to visit. The list is sorted soonest due first.</li>
         <li>Tap <b>Fill next 4 weeks</b> to fill the open days with gray dashed tentative entries, soonest due first. Tap one that makes sense to lock it. Tentative entries aren't in the email, and they disappear once their day passes.</li>
-        <li>Add team meetings, PTO, Bank Days and Travel Days with the buttons above the calendar. Drag anything on the calendar to move it.</li>
+        <li>Add team meetings, PTO, Bank Days, Travel Days and Reminders (a one-day note you name) with the buttons above the calendar. Drag anything on the calendar to move it.</li>
         <li>Visiting more than one facility in a day? Drop them all on that day, then drag them up or down into the order you'll drive them. The numbers carry through to the Visit log and CSV for Concur mileage. Only the top facility on a day counts as its rotation visit; the others are quick stops, logged for mileage but not resetting their due dates.</li>
         <li>Anything you drag onto a day is locked there (solid). To clear a day, drag its entry back onto the facility list. If plans change, tap <b>Fill next 4 weeks</b> again: it redoes the gray entries around the solid ones.</li>
       </ul>
@@ -1936,7 +1945,7 @@ const mmddSpan = v => endOf(v)===v.date ? mmdd(v.date) : mmdd(v.date)+'-'+mmdd(e
 // One week of the email: its title and [date, line] rows in date order
 function emailWeeks(){
   const r = emailRange();
-  const vs = rangeVisits(r).filter(solid);
+  const vs = rangeVisits(r).filter(v => solid(v) && kindOf(v)!=='reminder');   // reminders are notes, not schedule
   const weeks = [];
   for(let w=0; w<r.weeks; w++){
     const ws = addDays(r.start, w*7), we = addDays(ws,7);
@@ -1985,7 +1994,7 @@ function emailWarning(){
   const empty = [];
   for(let w=0; w<r.weeks; w++){
     const ws = addDays(r.start, w*7);
-    if(weekCapacity(ws).avail && !db.visits.some(v => solid(v) && overlaps(v, ws, addDays(ws,7)))) empty.push(fmt(addDays(ws,1),{month:'short',day:'numeric'}));
+    if(weekCapacity(ws).avail && !db.visits.some(v => solid(v) && kindOf(v)!=='reminder' && overlaps(v, ws, addDays(ws,7)))) empty.push(fmt(addDays(ws,1),{month:'short',day:'numeric'}));
   }
   const gray = grayInEmail(), grayMsg = gray ? ' '+grayText(gray)+'.' : '';
   return empty.length ? 'Nothing is locked in yet for the week'+(empty.length>1?'s':'')+' of '+empty.join(', ')+'.'+grayMsg : grayMsg.trim();
@@ -2028,7 +2037,7 @@ let editingVisit = null, editingFac = null, newKind = 'team';
 function syncVisitForm(){
   const other = visitForm.facilityId.value==='';
   document.getElementById('otherWrap').hidden = !other;
-  document.getElementById('endWrap').hidden = !other;
+  document.getElementById('endWrap').hidden = !other || (editingVisit ? kindOf(editingVisit) : newKind)==='reminder';   // a Reminder is one day
   document.getElementById('bookWrap').hidden = !(other && (editingVisit ? kindOf(editingVisit)||'team' : newKind)==='team');
   document.getElementById('concurWrap').hidden = other || !(visitForm.date.value && visitForm.date.value <= today());
 }
@@ -2065,7 +2074,7 @@ visitForm.addEventListener('submit', async e => {
     if(why && !await ask(fmtDay(f.date.value)+' '+why+'.', {title:'Schedule this visit?', yes:'Schedule anyway'})) return;
   }
   const data = {date:f.date.value, facilityId:f.facilityId.value, label:isFac?'':f.label.value.trim(),
-    endDate:isFac?'':f.endDate.value, status:isFac?statusByDate(f.date.value):'planned', notes:f.notes.value.trim(), concur:isFac&&f.concur.checked};
+    endDate:isFac||(editingVisit ? kindOf(editingVisit) : newKind)==='reminder'?'':f.endDate.value, status:isFac?statusByDate(f.date.value):'planned', notes:f.notes.value.trim(), concur:isFac&&f.concur.checked};
   // a visit new to its day goes to the bottom of that day
   if(isFac && (!editingVisit || editingVisit.date!==data.date || editingVisit.facilityId!==data.facilityId)) data.order = nextOrder(data.date);
   if(!isFac) data.kind = editingVisit ? kindOf(editingVisit) : newKind;
