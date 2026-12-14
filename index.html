@@ -1546,6 +1546,16 @@ function clearTrip(t, start){
   if(db.tripBookings) delete db.tripBookings[bookKey(t.id, ds[0])];
   save(); toast('Cleared '+t.name+' · '+fmt(ds[0])+' – '+fmt(ds[ds.length-1]));
 }
+// A facility placed by hand takes the day from Fill: any gray facility entry there goes, with
+// the rest of its gray trip, if it's on one. Returns how many entries went.
+function clearGrayOn(date, keep){
+  const gray = db.visits.filter(v => v.tentative && v.facilityId && v.date===date);
+  const gone = new Set(gray);
+  gray.forEach(g => { if(g.tripId) db.visits.forEach(x => { if(x.tentative && x.tripId===g.tripId && x.tripStart===g.tripStart) gone.add(x); }); });
+  gone.delete(keep);
+  if(gone.size) db.visits = db.visits.filter(v => !gone.has(v));
+  return gone.size;
+}
 async function dropOn(date, item){
   if(item.kind==='trip'){ const t = tripById(item.tid); if(t) bookTrip(t, snapToTripStart(t, date)); return; }
   if(item.kind==='tripmove'){ const t = tripById(item.tid); if(t) moveTrip(t, item.start, item.from, date); return; }
@@ -1575,6 +1585,7 @@ async function dropOn(date, item){
     if(v.facilityId){
       const why = dayProblem(date);
       if(why && !await ask(fmtDay(date)+' '+why+'.', {title:'Move this visit?', yes:'Move anyway'})) return;
+      clearGrayOn(date, v);
       v.order = nextOrder(date);   // joins the bottom of its new day
       v.date = date;
       delete v.tripId; delete v.tripStart; delete v.tentative;   // placed by hand, so locked
@@ -1601,11 +1612,12 @@ async function dropOn(date, item){
   if(there){ toast(f.name+' is already on '+fmtDay(date)); return; }
   const why = dayProblem(date);
   if(why && !await ask(fmtDay(date)+' '+why+'.', {title:'Book '+f.name+'?', yes:'Book anyway'})) return;
+  const cleared = clearGrayOn(date);
   const past = date < today();
   const nv = {id:uid(), facilityId:f.id, date, status:statusByDate(date), notes:'', label:'', endDate:'', concur:false, order:nextOrder(date)};
   db.visits.push(nv);
   if(item.at) placeBy(nv, item.at.id, item.at.below);
-  save(); toast((past?'Recorded ':'Booked ')+f.name+' on '+fmtDay(date)+(stopOf(nv) ? ', stop '+stopOf(nv) : '')+(isQuickStop(nv) ? '. Quick stop: only the top facility on a day counts toward its rotation.' : ''));
+  save(); toast((past?'Recorded ':'Booked ')+f.name+' on '+fmtDay(date)+(stopOf(nv) ? ', stop '+stopOf(nv) : '')+(isQuickStop(nv) ? '. Quick stop: only the top facility on a day counts toward its rotation.' : '')+(cleared ? '. Removed the gray suggestion there.' : ''));
 }
 function setPlacing(p){
   placing = p;
