@@ -1403,7 +1403,7 @@ function renderSchedule(){
     <h3>Drag onto a day</h3>
     <div class="palette">${chips}</div>
     <p class="palette-hint">${placing ? '<b>Now tap a day</b> to place it. Tap the button again to cancel.'
-      : 'Drag onto a day, or tap and then tap a day. Anything placed by hand is locked to its day; drag it back over here to clear the day. Several facilities can share a day: drag them up or down to set the order you drive them in. Only the top one counts toward its rotation; the rest are quick stops. <b>Fill next 4 weeks</b> adds <i>gray dashed tentative entries</i>: click one to lock it. Click a solid entry to edit it.'}</p>
+      : 'Drag onto a day, or tap and then tap a day. Anything placed by hand is locked to its day; drag it back over here to clear the day (a trip bar clears the whole trip). Several facilities can share a day: drag them up or down to set the order you drive them in. Only the top one counts toward its rotation; the rest are quick stops. <b>Fill next 4 weeks</b> adds <i>gray dashed tentative entries</i>: click one to lock it. Click a solid entry to edit it.'}</p>
   </aside>`;
   return h + renderCalendar(r) + '</div>';
 }
@@ -1448,7 +1448,7 @@ function renderCalendar(r){
         const bk = x.end===d && !x.tentative ? bookIcons(x) : '';
         const nbk = x.tentative ? 0 : bookIcons(x).split('class="bk ').length-1;
         const label = x.start===d || (i===0 && x.start<ws) ? `<span class="lbl" data-to="${barEnd}"${x.end===barEnd && nbk ? ` data-bk="${nbk}"` : ''}>${esc(x.t.name)}</span>` : '&nbsp;';
-        return `<div class="tripbar${x.start===d?' first':''}${x.end===d?' last':''}${x.tentative?' sug':''}" draggable="true" data-drag="tripmove" data-tid="${x.t.id}" data-start="${x.start}" title="${esc(x.t.name)}${x.tentative?' (tentative)':''} · ${fmt(x.start)} – ${fmt(x.end)}.${x.tentative?' Click to lock in all days.':''} Drag to another week to move the whole trip.">${label}${bk?`<span class="bks">${bk}</span>`:''}</div>`;
+        return `<div class="tripbar${x.start===d?' first':''}${x.end===d?' last':''}${x.tentative?' sug':''}" draggable="true" data-drag="tripmove" data-tid="${x.t.id}" data-start="${x.start}" title="${esc(x.t.name)}${x.tentative?' (tentative)':''} · ${fmt(x.start)} – ${fmt(x.end)}.${x.tentative?' Click to lock in all days.':''} Drag to another week to move the whole trip, or onto the facility list to clear it.">${label}${bk?`<span class="bks">${bk}</span>`:''}</div>`;
       }).join('');
       const events =vs.filter(v => !v.facilityId && v.date<=d && endOf(v)>=d).map(v => {
         const first = v.date===d, lastDay = endOf(v)===d, labelHere = first || (i===0 && v.date<ws);
@@ -1535,6 +1535,17 @@ async function moveTrip(t, start, from, date){
   if(db.tripBookings) delete db.tripBookings[bookKey(t.id, ds[0])];
   save(); toast('Moved '+t.name+' to '+fmt(to[0])+' – '+fmt(to[to.length-1]));
 }
+// Dragging a trip's bar onto the facility list clears that run of the trip: the same entries
+// moveTrip would move (solid or gray), and its hotel/car checks. Everything else stays.
+function clearTrip(t, start){
+  const ds = tripDates(t, start);
+  const found = t.days.map((day, i) => tripDayEntry(day, ds[i]));
+  if(!found.every(Boolean)) return;
+  const gone = new Set(found);
+  db.visits = db.visits.filter(v => !gone.has(v));
+  if(db.tripBookings) delete db.tripBookings[bookKey(t.id, ds[0])];
+  save(); toast('Cleared '+t.name+' · '+fmt(ds[0])+' – '+fmt(ds[ds.length-1]));
+}
 async function dropOn(date, item){
   if(item.kind==='trip'){ const t = tripById(item.tid); if(t) bookTrip(t, snapToTripStart(t, date)); return; }
   if(item.kind==='tripmove'){ const t = tripById(item.tid); if(t) moveTrip(t, item.start, item.from, date); return; }
@@ -1610,10 +1621,10 @@ document.addEventListener('dragstart', e => {
     : KINDS[k] ? {kind:k} : {kind:'visit', id:el.dataset.id};
   e.dataTransfer.setData('text/plain', JSON.stringify(item));
   e.dataTransfer.effectAllowed = item.kind==='visit' || item.kind==='tripmove' ? 'move' : 'copy';
-  draggingVisit = item.kind==='visit';
+  draggingVisit = item.kind==='visit' || item.kind==='tripmove';   // both can be dropped on the list to clear
   document.body.classList.toggle('dragging-visit', draggingVisit);
 });
-// Dragging an entry from the calendar back onto the sidebar takes it off its day
+// Dragging an entry (or a trip's bar) from the calendar back onto the sidebar takes it off its day
 let draggingVisit = false;
 async function unbook(id){
   const v = db.visits.find(x => x.id===id);
@@ -1647,6 +1658,7 @@ document.addEventListener('drop', e => {
     e.preventDefault();
     let item; try{ item = JSON.parse(e.dataTransfer.getData('text/plain')); }catch(x){ return; }
     if(item.kind==='visit') unbook(item.id);
+    else if(item.kind==='tripmove'){ const t = tripById(item.tid); if(t) clearTrip(t, item.start); }
     return;
   }
   if(!day) return;
@@ -1865,7 +1877,7 @@ function renderTutorial(){
         <li>Tap <b>Fill next 4 weeks</b> to fill the open days with gray dashed tentative entries, soonest due first. Tap one that makes sense to lock it. Tentative entries aren't in the email, and they disappear once their day passes.</li>
         <li>Add team meetings, PTO, Bank Days, Travel Days and Reminders (a one-day note you name) with the buttons above the calendar. Drag anything on the calendar to move it.</li>
         <li>Visiting more than one facility in a day? Drop them all on that day, then drag them up or down into the order you'll drive them. The numbers carry through to the Visit log and CSV for Concur mileage. Only the top facility on a day counts as its rotation visit; the others are quick stops, logged for mileage but not resetting their due dates.</li>
-        <li>Anything you drag onto a day is locked there (solid). To clear a day, drag its entry back onto the facility list. If plans change, tap <b>Fill next 4 weeks</b> again: it redoes the gray entries around the solid ones.</li>
+        <li>Anything you drag onto a day is locked there (solid). To clear a day, drag its entry back onto the facility list; drag a trip's bar there to clear the whole trip. If plans change, tap <b>Fill next 4 weeks</b> again: it redoes the gray entries around the solid ones.</li>
       </ul>
       ${go('schedule', 'Schedule')}
     </div>
