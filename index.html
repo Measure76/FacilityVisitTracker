@@ -2216,10 +2216,6 @@ tripForm.addEventListener('submit', e => {
   const name = tripForm.name.value.trim();
   if(!name) return;
   if(!tripDraft.some(x => x.fid)){ notify('Add at least one facility to the trip.', 'Empty trip'); return; }
-  // a facility belongs to one trip, so suggestions know which trip to keep it with
-  const clash = tripDraft.filter(x => x.fid).map(x => x.fid)
-    .map(fid => ({fid, t: (db.trips||[]).find(o => o!==editingTrip && o.days.some(y => y.fid===fid))})).find(c => c.t);
-  if(clash){ notify(fac(clash.fid).name+' is already in the trip “'+clash.t.name+'”. A facility can only be in one trip.', 'Already in a trip'); return; }
   const data = {name, startDay: +tripForm.start.value, days: tripDraft.map(x => x.travel ? {travel:true} : {fid:x.fid}), needsHotel: tripForm.needsHotel.checked, needsCar: tripForm.needsCar.checked};
   if(!db.trips) db.trips = [];
   if(editingTrip) Object.assign(editingTrip, data); else db.trips.push(Object.assign({id:uid()}, data));
